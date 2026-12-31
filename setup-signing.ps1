@@ -12,7 +12,7 @@ param(
     [Parameter(Mandatory)][string]$KeyId,
     [Parameter(Mandatory)][string]$IssuerId,
     [Parameter(Mandatory)][string]$TeamId,
-    [ValidateSet('adhoc', 'store', 'development')][string]$Kind = 'adhoc'
+    [ValidateSet('cloud', 'development')][string]$Kind = 'cloud'
 )
 . "$PSScriptRoot\Tools\ci\common.ps1"
 Install-Tools

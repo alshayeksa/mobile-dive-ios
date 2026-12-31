@@ -18,8 +18,8 @@ INFERENCE='com.apple.developer.background-tasks.continued-processing.inference'
 MEMORY='com.apple.developer.kernel.increased-memory-limit'
 TARGETS={'APP':(BASE,'MobileDive'),'TUNNEL':(BASE+'.route','MobileDive Route'),'CONTROLS':(BASE+'.Controls','MobileDive Controls')}
 NEEDED={'APP':(VPN,INFERENCE,MEMORY),'TUNNEL':(VPN,),'CONTROLS':()}
-KINDS={'adhoc':('IOS_APP_ADHOC','IOS_','DISTRIBUTION'),'store':('IOS_APP_STORE','IOS_STORE_','DISTRIBUTION'),
-       'development':('IOS_APP_DEVELOPMENT','IOS_DEV_','DEVELOPMENT')}
+# cloud: Apple keeps the distribution certificate, so only the API key goes to GitHub.
+KINDS=('cloud','development')
 
 b64=lambda b:base64.urlsafe_b64encode(b).rstrip(b'=').decode()
 
@@ -47,8 +47,8 @@ class Api:
             except Exception: text='no details'
             raise Failure(f'Apple API {error.code} at {method} {path.split("?")[0]}: {text}') from None
     def get(self,path,**query):
-        query['limit']=200
-        return self.call('GET',path+'?'+urllib.parse.urlencode(query))['data']
+        if '/' not in path: query['limit']=200  # related lists refuse it
+        return self.call('GET',path+('?'+urllib.parse.urlencode(query) if query else ''))['data']
     def post(self,kind,attributes,**links):
         data={'type':kind,'attributes':attributes}
         if links:
@@ -93,12 +93,11 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--key',required=True,type=Path);p.add_argument('--key-id',required=True);p.add_argument('--issuer',required=True)
     p.add_argument('--team',required=True);p.add_argument('--udid',required=True);p.add_argument('--repo',required=True)
-    p.add_argument('--kind',choices=KINDS,default='adhoc')
+    p.add_argument('--kind',choices=KINDS,default='cloud')
     a=p.parse_args()
     api=Api(serialization.load_pem_private_key(a.key.read_bytes(),None),a.key_id,a.issuer)
     folder=Path(os.environ['LOCALAPPDATA'])/'MobileDive'/'signing'
     folder.mkdir(parents=True,exist_ok=True)
-    profile_type,prefix,cert_type=KINDS[a.kind]
 
     bundles={}
     for slot,(identifier,name) in TARGETS.items():
@@ -112,22 +111,26 @@ def main():
                 api.post('bundleIdCapabilities',{'capabilityType':'NETWORK_EXTENSIONS'},bundleId=('bundleIds',bundle['id']))
                 print('  Network Extensions: enabled')
 
-    devices=[]
-    if a.kind!='store':
-        same=[d for d in api.get('devices') if d['attributes']['udid'].upper()==a.udid.upper()]
-        device=same[0] if same else api.post('devices',{'name':'Mobile Dive iPhone','platform':'IOS','udid':a.udid})
-        if device['attributes'].get('status','ENABLED')=='DISABLED': raise Failure('This iPhone is disabled in the developer account.')
-        devices=[('devices',device['id'])]
-        print(f'Device ...{a.udid[-4:]}: {"already registered" if same else "registered"}')
+    same=[d for d in api.get('devices') if d['attributes']['udid'].upper()==a.udid.upper()]
+    device=same[0] if same else api.post('devices',{'name':'Mobile Dive iPhone','platform':'IOS','udid':a.udid})
+    if device['attributes'].get('status','ENABLED')=='DISABLED': raise Failure('This iPhone is disabled in the developer account.')
+    print(f'Device ...{a.udid[-4:]}: {"already registered" if same else "registered"}')
 
-    saved,cert_id=certificate(api,cert_type,folder)
+    # Signed files sit in a public repository, so CI encrypts them with this. install-ios.ps1 reads it here.
+    seal=folder/'artifact.key'
+    if not seal.is_file(): seal.write_text(secrets.token_urlsafe(32))
+    names={'APPLE_TEAM_ID':a.team,'ARTIFACT_PASSWORD':seal.read_text().strip()}
+    if a.kind=='cloud':
+        names.update(APP_STORE_CONNECT_KEY_ID=a.key_id,APP_STORE_CONNECT_ISSUER_ID=a.issuer,APP_STORE_CONNECT_PRIVATE_KEY=a.key.read_text())
+        return publish(names,a.repo)
+
+    saved,cert_id=certificate(api,'DEVELOPMENT',folder)
 
     stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
     content={};lacking=[]
     for slot,(identifier,name) in TARGETS.items():
-        links=dict(bundleId=('bundleIds',bundles[slot]),certificates=[('certificates',cert_id)])
-        if devices: links['devices']=devices
-        made=api.post('profiles',{'name':f'{name} {a.kind} {stamp}','profileType':profile_type},**links)
+        links=dict(bundleId=('bundleIds',bundles[slot]),certificates=[('certificates',cert_id)],devices=[('devices',device['id'])])
+        made=api.post('profiles',{'name':f'{name} {a.kind} {stamp}','profileType':'IOS_APP_DEVELOPMENT'},**links)
         content[slot]=made['attributes']['profileContent']
         given=entitlements(content[slot])['Entitlements']
         lacking+=[f'{identifier}: {need}' for need in NEEDED[slot] if need not in given]
@@ -137,17 +140,13 @@ def main():
                       'No GitHub secret was changed.')
     print('Profiles: created, and every required entitlement is present')
 
-    # Signed files sit in a public repository, so CI encrypts them with this. install-ios.ps1 reads it here.
-    seal=folder/'artifact.key'
-    if not seal.is_file(): seal.write_text(secrets.token_urlsafe(32))
-    names={'APPLE_TEAM_ID':a.team,'ARTIFACT_PASSWORD':seal.read_text().strip(),'KEYCHAIN_PASSWORD':secrets.token_urlsafe(24),
-           ('IOS_DEV_CERTIFICATE_BASE64' if a.kind=='development' else 'IOS_CERTIFICATE_BASE64'):saved['p12'],
-           ('IOS_DEV_CERTIFICATE_PASSWORD' if a.kind=='development' else 'IOS_CERTIFICATE_PASSWORD'):saved['password'],
-           **{f'{prefix}{slot}_PROFILE_BASE64':value for slot,value in content.items()}}
-    if a.kind=='store':
-        names.update(APP_STORE_CONNECT_KEY_ID=a.key_id,APP_STORE_CONNECT_ISSUER_ID=a.issuer,APP_STORE_CONNECT_PRIVATE_KEY=a.key.read_text())
+    names.update(KEYCHAIN_PASSWORD=secrets.token_urlsafe(24),IOS_DEV_CERTIFICATE_BASE64=saved['p12'],IOS_DEV_CERTIFICATE_PASSWORD=saved['password'],
+                 **{f'IOS_DEV_{slot}_PROFILE_BASE64':value for slot,value in content.items()})
+    publish(names,a.repo)
+
+def publish(names,repo):
     for name,value in names.items():
-        subprocess.run(['gh','secret','set',name,'--repo',a.repo],input=value.encode(),check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['gh','secret','set',name,'--repo',repo],input=value.encode(),check=True,stdout=subprocess.DEVNULL)
     print('GitHub secrets set:',', '.join(names))
 
 if __name__=='__main__':

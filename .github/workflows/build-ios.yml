@@ -81,13 +81,18 @@ jobs:
         if: inputs.mode != 'unsigned'
         env: &signing
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
           ARTIFACT_PASSWORD: ${{ secrets.ARTIFACT_PASSWORD }}
-          CERTIFICATE_PASSWORD: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_PASSWORD || inputs.mode != 'development' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
-          CERTIFICATE: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_BASE64 || inputs.mode != 'development' && secrets.IOS_CERTIFICATE_BASE64 || '' }}
-          PROFILE_APP: ${{ inputs.mode == 'adhoc' && secrets.IOS_APP_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_APP_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_APP_PROFILE_BASE64 || '' }}
-          PROFILE_ROUTE: ${{ inputs.mode == 'adhoc' && secrets.IOS_TUNNEL_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_TUNNEL_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_TUNNEL_PROFILE_BASE64 || '' }}
-          PROFILE_CONTROLS: ${{ inputs.mode == 'adhoc' && secrets.IOS_CONTROLS_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_CONTROLS_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_CONTROLS_PROFILE_BASE64 || '' }}
+          # adhoc and testflight: Apple keeps the distribution certificate and signs in its cloud.
+          ASC_KEY_ID: ${{ inputs.mode != 'development' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+          ASC_ISSUER_ID: ${{ inputs.mode != 'development' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+          ASC_KEY: ${{ inputs.mode != 'development' && secrets.APP_STORE_CONNECT_PRIVATE_KEY || '' }}
+          # development: a certificate and three profiles.
+          KEYCHAIN_PASSWORD: ${{ inputs.mode == 'development' && secrets.KEYCHAIN_PASSWORD || '' }}
+          CERTIFICATE: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_BASE64 || '' }}
+          CERTIFICATE_PASSWORD: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_PASSWORD || '' }}
+          PROFILE_APP: ${{ inputs.mode == 'development' && secrets.IOS_DEV_APP_PROFILE_BASE64 || '' }}
+          PROFILE_ROUTE: ${{ inputs.mode == 'development' && secrets.IOS_DEV_TUNNEL_PROFILE_BASE64 || '' }}
+          PROFILE_CONTROLS: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CONTROLS_PROFILE_BASE64 || '' }}
         run: bash Tools/ci/signing.sh check
 
       - name: Toolchain
@@ -120,7 +125,7 @@ jobs:
       - name: Resolve Swift packages
         run: bash Tools/ci/archive.sh resolve
 
-      - name: Import signing material into a temporary keychain
+      - name: Import signing material
         if: inputs.mode != 'unsigned'
         env: *signing
         run: bash Tools/ci/signing.sh import
@@ -130,12 +135,13 @@ jobs:
 
       - name: Validate archive
         run: |
-          if [[ "$MODE" == unsigned ]]; then
+          case "$MODE" in
+          unsigned)
             echo 'Unsigned: Tests/Flight/archive.py needs a signature, so only the structure is checked.'
-            python3 Tools/ci/verify.py unsigned "$ARCHIVE/Products/Applications/MobileDive.app"
-          else
-            python3 Tests/Flight/archive.py "$ARCHIVE"
-          fi
+            python3 Tools/ci/verify.py unsigned "$ARCHIVE/Products/Applications/MobileDive.app" ;;
+          development) python3 Tests/Flight/archive.py "$ARCHIVE" ;;
+          *) echo 'Signed by Apple during export. archive.py runs on the exported app below.' ;;
+          esac
 
       - name: Export and verify IPA
         if: inputs.mode != 'unsigned'
@@ -143,6 +149,10 @@ jobs:
           bash Tools/ci/archive.sh export
           ditto -x -k build/out/MobileDive.ipa build/ipa-check
           python3 Tools/ci/verify.py "$MODE" build/ipa-check/Payload/MobileDive.app
+          # The project's own check, on exactly what will be installed.
+          mkdir -p build/exported/Products
+          mv build/ipa-check/Payload build/exported/Products/Applications
+          python3 Tests/Flight/archive.py build/exported
 
       - name: Package and report
         env:

@@ -8,13 +8,21 @@ profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 case "$1" in
 check)
   missing=0
-  for name in APPLE_TEAM_ID ARTIFACT_PASSWORD KEYCHAIN_PASSWORD CERTIFICATE CERTIFICATE_PASSWORD PROFILE_APP PROFILE_ROUTE PROFILE_CONTROLS; do
+  need=(APPLE_TEAM_ID ARTIFACT_PASSWORD ASC_KEY_ID ASC_ISSUER_ID ASC_KEY)
+  if [[ "$MODE" == development ]]; then need=(APPLE_TEAM_ID ARTIFACT_PASSWORD KEYCHAIN_PASSWORD CERTIFICATE CERTIFICATE_PASSWORD PROFILE_APP PROFILE_ROUTE PROFILE_CONTROLS); fi
+  for name in "${need[@]}"; do
     [[ -n "${!name}" ]] || { echo "::error::Signing secret for $name is not set for mode $MODE"; missing=1; }
   done
   exit $missing ;;
 import)
   umask 077
   mkdir -p build/signing "$profiles"
+  if [[ "$MODE" != development ]]; then
+    printf '%s\n' "$ASC_KEY" > build/signing/AuthKey.p8
+    openssl pkey -in build/signing/AuthKey.p8 -noout || { echo '::error::The API key is not a valid key'; exit 1; }
+    { printf 'TEAM=%q\n' "$APPLE_TEAM_ID"; printf 'KEY_ID=%q\n' "$ASC_KEY_ID"; printf 'ISSUER=%q\n' "$ASC_ISSUER_ID"; } > build/signing/settings.env
+    echo 'API key ready.'; exit 0
+  fi
   printf '%s' "$CERTIFICATE" | base64 -D > build/signing/certificate.p12
   security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
   security set-keychain-settings -lut 7200 "$keychain"
@@ -23,7 +31,7 @@ import)
   security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
   security list-keychains -d user -s "$keychain" "$HOME/Library/Keychains/login.keychain-db"
   identities=$(security find-identity -v -p codesigning "$keychain")
-  case "$MODE" in development) identity='Apple Development';; *) identity='Apple Distribution';; esac
+  identity='Apple Development'
   grep -q "\"$identity" <<<"$identities" || { echo "::error::No valid $identity identity in the certificate"; exit 1; }
   { printf 'TEAM=%q\n' "$APPLE_TEAM_ID"; printf 'IDENTITY=%q\n' "$identity"; printf 'KEYCHAIN=%q\n' "$keychain"; } > build/signing/settings.env
   for slot in APP ROUTE CONTROLS; do
