@@ -1,7 +1,7 @@
 name: Build iOS
 run-name: Build iOS (${{ inputs.mode }})
 
-# Manual only: macOS minutes in a private repository are billed at a multiple.
+# Manual only. The repository is public, so signed files are encrypted before upload.
 on:
   workflow_dispatch:
     inputs:
@@ -82,6 +82,7 @@ jobs:
         env: &signing
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          ARTIFACT_PASSWORD: ${{ secrets.ARTIFACT_PASSWORD }}
           CERTIFICATE_PASSWORD: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_PASSWORD || inputs.mode != 'development' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
           CERTIFICATE: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_BASE64 || inputs.mode != 'development' && secrets.IOS_CERTIFICATE_BASE64 || '' }}
           PROFILE_APP: ${{ inputs.mode == 'adhoc' && secrets.IOS_APP_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_APP_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_APP_PROFILE_BASE64 || '' }}
@@ -144,6 +145,8 @@ jobs:
           python3 Tools/ci/verify.py "$MODE" build/ipa-check/Payload/MobileDive.app
 
       - name: Package and report
+        env:
+          ARTIFACT_PASSWORD: ${{ inputs.mode != 'unsigned' && secrets.ARTIFACT_PASSWORD || '' }}
         run: bash Tools/ci/archive.sh package
 
       - name: Remove signing material
@@ -159,7 +162,8 @@ jobs:
           retention-days: 30
 
       - name: Keep the build log
-        if: failure()
+        # Signed logs name the certificate holder, so they are never uploaded.
+        if: failure() && inputs.mode == 'unsigned'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs-${{ inputs.mode }}
@@ -179,12 +183,16 @@ jobs:
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
+          ARTIFACT_PASSWORD: ${{ secrets.ARTIFACT_PASSWORD }}
           KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
           sudo xcode-select -s "$XCODE"
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n MobileDive-testflight -D dist
+          for name in MobileDive.ipa MobileDive.xcarchive.zip; do
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:ARTIFACT_PASSWORD -in "dist/$name.enc" -out "dist/$name"
+          done
           (cd dist && shasum -a 256 -c SHA256SUMS.txt)
           umask 077
           mkdir private_keys

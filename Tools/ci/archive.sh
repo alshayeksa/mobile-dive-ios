@@ -8,11 +8,13 @@ out="$PWD/build/out"; spm="$PWD/build/spm"
 mkdir -p "$out"
 common=(-project "$project" -scheme MobileDive -clonedSourcePackagesDirPath "$spm" -skipMacroValidation)
 pins="$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
+# The log is public: hide the certificate holder, device IDs and hashes.
+redact() { sed -E 's/(Apple (Distribution|Development)): [^")]*(\([A-Z0-9]+\))?/\1: [hidden]/g; s/[0-9A-F]{8}-[0-9A-F]{16}/[device]/g; s/[0-9A-Fa-f]{40}/[hash]/g'; }
 run() { # log-name command...
   local log="$out/$1.log"; shift
   if ! "$@" >"$log" 2>&1; then
-    grep -E '(error|fatal):|\*\* .* FAILED|errSec' "$log" | sort -u | head -60 || true
-    echo '--- end of log ---'; tail -40 "$log"; return 1
+    grep -E '(error|fatal):|\*\* .* FAILED|errSec' "$log" | sort -u | head -60 | redact || true
+    echo '--- end of log ---'; tail -40 "$log" | redact; return 1
   fi
 }
 case "$1" in
@@ -79,5 +81,12 @@ package)
   files=(BuildReport.txt MobileDive.xcarchive.zip Package.resolved)
   if [[ -f MobileDive.ipa ]]; then files+=(MobileDive.ipa); fi
   shasum -a 256 "${files[@]}" | tee SHA256SUMS.txt
+  if [[ "$MODE" != unsigned ]]; then
+    : "${ARTIFACT_PASSWORD:?}"
+    for name in MobileDive.ipa MobileDive.xcarchive.zip; do
+      openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt -pass env:ARTIFACT_PASSWORD -in "$name" -out "$name.enc"
+      rm "./$name"
+    done
+  fi
   { echo '```'; cat BuildReport.txt SHA256SUMS.txt; echo '```'; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}" ;;
 esac

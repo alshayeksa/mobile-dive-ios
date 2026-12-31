@@ -26,6 +26,9 @@ if (-not (Test-Path (Join-Path $folder 'SHA256SUMS.txt'))) {
     Invoke-Tool 'gh' @('run', 'download', "$($run.id)", '-R', $Repo, '-n', "MobileDive-$Mode", '-D', $folder) 'فشل التنزيل' | Out-Null
 }
 $ipa = Join-Path $folder 'MobileDive.ipa'
+if (-not (Test-Path $ipa)) {
+    Invoke-Tool $Python @((Join-Path $Root 'Tools\ci\unseal.py'), "$ipa.enc", $ipa) 'تعذر فك تشفير النسخة الموقعة' | Out-Null
+}
 
 Write-Step '3. التحقق من SHA256'
 $line = Get-Content (Join-Path $folder 'SHA256SUMS.txt') | Where-Object { $_ -match '^([0-9a-f]{64})\s+\*?MobileDive\.ipa$' }

@@ -8,7 +8,7 @@ profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 case "$1" in
 check)
   missing=0
-  for name in APPLE_TEAM_ID KEYCHAIN_PASSWORD CERTIFICATE CERTIFICATE_PASSWORD PROFILE_APP PROFILE_ROUTE PROFILE_CONTROLS; do
+  for name in APPLE_TEAM_ID ARTIFACT_PASSWORD KEYCHAIN_PASSWORD CERTIFICATE CERTIFICATE_PASSWORD PROFILE_APP PROFILE_ROUTE PROFILE_CONTROLS; do
     [[ -n "${!name}" ]] || { echo "::error::Signing secret for $name is not set for mode $MODE"; missing=1; }
   done
   exit $missing ;;

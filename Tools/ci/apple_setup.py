@@ -137,7 +137,10 @@ def main():
                       'No GitHub secret was changed.')
     print('Profiles: created, and every required entitlement is present')
 
-    names={'APPLE_TEAM_ID':a.team,'KEYCHAIN_PASSWORD':secrets.token_urlsafe(24),
+    # Signed files sit in a public repository, so CI encrypts them with this. install-ios.ps1 reads it here.
+    seal=folder/'artifact.key'
+    if not seal.is_file(): seal.write_text(secrets.token_urlsafe(32))
+    names={'APPLE_TEAM_ID':a.team,'ARTIFACT_PASSWORD':seal.read_text().strip(),'KEYCHAIN_PASSWORD':secrets.token_urlsafe(24),
            ('IOS_DEV_CERTIFICATE_BASE64' if a.kind=='development' else 'IOS_CERTIFICATE_BASE64'):saved['p12'],
            ('IOS_DEV_CERTIFICATE_PASSWORD' if a.kind=='development' else 'IOS_CERTIFICATE_PASSWORD'):saved['password'],
            **{f'{prefix}{slot}_PROFILE_BASE64':value for slot,value in content.items()}}
