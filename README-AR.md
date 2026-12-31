@@ -23,17 +23,17 @@
    .\setup-signing.ps1 -KeyPath C:\path\AuthKey_XXXX.p8 -KeyId XXXX -IssuerId <issuer> -TeamId <team>
    ```
 
-ينشئ السكربت المعرفات الثلاثة وشهادة توزيع وثلاثة Profiles، ويسجّل الآيفون، ويحفظ النتيجة في GitHub Secrets. لا يحذف أي شهادة ولا يعدّل تطبيقًا آخر. إذا طلب تفعيل صلاحية في App ID، ففعّلها من موقع Apple Developer وأعد تشغيله.
+ينشئ السكربت المعرفات الثلاثة ويسجّل الآيفون ويحفظ مفتاح API في GitHub Secrets. توقّع Apple نسخ `adhoc` و`testflight` سحابيًا بشهادة تديرها هي، فلا تُنشأ شهادة توزيع ولا تُلغى أي شهادة.
 
-يحفظ السكربت نسخة من الشهادة ومفتاحها في `%LOCALAPPDATA%\MobileDive\signing` ليعيد استخدامها. لا تشارك هذا المجلد. تنتهي الشهادة والـ Profiles خلال سنة، فأعد الإعداد ثم البناء.
+يحفظ السكربت مفتاح فك تشفير النسخ في `%LOCALAPPDATA%\MobileDive\signing`. لا تشارك هذا المجلد. تنتهي صلاحية التوقيع خلال سنة، ويكفي بناء جديد لتجديدها.
 
 ## المعرفات
 
-| الـ Target | المعرف | الوظيفة | سر الـ Profile |
-|---|---|---|---|
-| MobileDive | `ai.alshaye.mobiledive` | التطبيق | `IOS_APP_PROFILE_BASE64` |
-| MobileDiveRoute | `ai.alshaye.mobiledive.route` | الـ VPN المحلي | `IOS_TUNNEL_PROFILE_BASE64` |
-| DiveControls | `ai.alshaye.mobiledive.Controls` | مركز التحكم وDynamic Island | `IOS_CONTROLS_PROFILE_BASE64` |
+| الـ Target | المعرف | الوظيفة |
+|---|---|---|
+| MobileDive | `ai.alshaye.mobiledive` | التطبيق |
+| MobileDiveRoute | `ai.alshaye.mobiledive.route` | الـ VPN المحلي |
+| DiveControls | `ai.alshaye.mobiledive.Controls` | مركز التحكم وDynamic Island |
 
 لا يوجد Broadcast Extension في المشروع، لأنه يلتقط الشاشة بـ ScreenCaptureKit من داخل التطبيق. ولا يستخدم App Groups.
 
@@ -42,7 +42,7 @@
 - `unsigned`: للتأكد من سلامة الكود. لا يمكن تثبيته.
 - `adhoc`: الوضع المعتاد للتثبيت على جهازك.
 - `development`: يحتاج أولًا `setup-signing.ps1 -Kind development`.
-- `testflight`: يحتاج أولًا `setup-signing.ps1 -Kind store`. لا يرفع شيئًا إلا مع `-Upload`.
+- `testflight`: لا يرفع شيئًا إلا مع `-Upload`. لرفع بناء ناجح سابق دون إعادة بنائه، شغّل Upload to TestFlight من صفحة Actions برقم ذلك البناء.
 
 كل بناء ناجح ينتج `MobileDive.xcarchive.zip` و`BuildReport.txt` و`SHA256SUMS.txt`، ومعها `MobileDive.ipa` في الأوضاع الموقعة. تبقى الملفات 30 يومًا.
 
