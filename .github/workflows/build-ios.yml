@@ -82,7 +82,7 @@ jobs:
         env: &signing
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-          CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          CERTIFICATE_PASSWORD: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_PASSWORD || inputs.mode != 'development' && secrets.IOS_CERTIFICATE_PASSWORD || '' }}
           CERTIFICATE: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_BASE64 || inputs.mode != 'development' && secrets.IOS_CERTIFICATE_BASE64 || '' }}
           PROFILE_APP: ${{ inputs.mode == 'adhoc' && secrets.IOS_APP_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_APP_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_APP_PROFILE_BASE64 || '' }}
           PROFILE_ROUTE: ${{ inputs.mode == 'adhoc' && secrets.IOS_TUNNEL_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_TUNNEL_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_TUNNEL_PROFILE_BASE64 || '' }}

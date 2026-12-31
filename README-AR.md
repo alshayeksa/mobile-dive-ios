@@ -1,0 +1,74 @@
+# Mobile Dive: دليل البناء والتثبيت من Windows
+
+نسخة خاصة من [PallavAg/mobile-dive](https://github.com/PallavAg/mobile-dive) (رخصة Apache 2.0). بقيت الحقوق والتراخيص الأصلية في [LICENSE](LICENSE) و[NOTICE](NOTICE). تغيّرت المعرفات وأُضيفت أدوات البناء فقط.
+
+## الاستخدام اليومي
+
+| الأمر | الوظيفة |
+|---|---|
+| `.\build-ios.ps1` | يبني نسخة Ad Hoc موقعة على GitHub Actions ويتابعها حتى تنتهي |
+| `.\install-ios.ps1` | ينزّل آخر نسخة ناجحة ويتحقق منها ويثبتها ويشغّلها |
+| `.\update-ios.ps1` | يجلب تحديثات المشروع الأصلي ويفحصها ويدمجها ثم يبني ويثبت |
+| `.\update-ios.ps1 -CheckOnly` | يعرض التحديثات والملاحظات دون تغيير أي شيء |
+
+إذا منع Windows تشغيل السكربت، فنفّذ في النافذة نفسها: `Set-ExecutionPolicy -Scope Process RemoteSigned`
+
+## إعداد التوقيع (مرة واحدة)
+
+1. في [App Store Connect](https://appstoreconnect.apple.com/access/integrations/api) أنشئ Team Key بصلاحية Admin، ونزّل ملف `.p8` إلى مكان خارج مجلد المشروع.
+2. وصّل الآيفون بكابل USB وافتح قفله واضغط Trust.
+3. نفّذ:
+
+   ```powershell
+   .\setup-signing.ps1 -KeyPath C:\path\AuthKey_XXXX.p8 -KeyId XXXX -IssuerId <issuer> -TeamId <team>
+   ```
+
+ينشئ السكربت المعرفات الثلاثة وشهادة توزيع وثلاثة Profiles، ويسجّل الآيفون، ويحفظ النتيجة في GitHub Secrets. لا يحذف أي شهادة ولا يعدّل تطبيقًا آخر. إذا طلب تفعيل صلاحية في App ID، ففعّلها من موقع Apple Developer وأعد تشغيله.
+
+يحفظ السكربت نسخة من الشهادة ومفتاحها في `%LOCALAPPDATA%\MobileDive\signing` ليعيد استخدامها. لا تشارك هذا المجلد. تنتهي الشهادة والـ Profiles خلال سنة، فأعد الإعداد ثم البناء.
+
+## المعرفات
+
+| الـ Target | المعرف | الوظيفة | سر الـ Profile |
+|---|---|---|---|
+| MobileDive | `ai.alshaye.mobiledive` | التطبيق | `IOS_APP_PROFILE_BASE64` |
+| MobileDiveRoute | `ai.alshaye.mobiledive.route` | الـ VPN المحلي | `IOS_TUNNEL_PROFILE_BASE64` |
+| DiveControls | `ai.alshaye.mobiledive.Controls` | مركز التحكم وDynamic Island | `IOS_CONTROLS_PROFILE_BASE64` |
+
+لا يوجد Broadcast Extension في المشروع، لأنه يلتقط الشاشة بـ ScreenCaptureKit من داخل التطبيق. ولا يستخدم App Groups.
+
+## أوضاع البناء
+
+- `unsigned`: للتأكد من سلامة الكود. لا يمكن تثبيته.
+- `adhoc`: الوضع المعتاد للتثبيت على جهازك.
+- `development`: يحتاج أولًا `setup-signing.ps1 -Kind development`.
+- `testflight`: يحتاج أولًا `setup-signing.ps1 -Kind store`. لا يرفع شيئًا إلا مع `-Upload`.
+
+كل بناء ناجح ينتج `MobileDive.xcarchive.zip` و`BuildReport.txt` و`SHA256SUMS.txt`، ومعها `MobileDive.ipa` في الأوضاع الموقعة. تبقى الملفات 30 يومًا.
+
+يعمل البناء على `xcode-27` من GitHub مع Xcode 27.3. دقائق macOS في المستودعات الخاصة تُحسب بأضعاف دقائق Linux، ولهذا لا يبدأ البناء إلا يدويًا.
+
+## أول تشغيل على الآيفون (iOS 27 أو أحدث)
+
+1. اتصل بشبكة Wi-Fi موثوقة، وافتح التطبيق واضغط **Pair this iPhone** واسمح بـ Local Network.
+2. وافق على Mobile Dive في Settings ← Privacy & Security ← Developer Mode، وأعد التشغيل إن طُلب.
+3. اضغط **Check connection** ووافق على الـ VPN المحلي، ثم جرّب **Test one tap**.
+4. اختر مزوّد الذكاء الاصطناعي: **ChatGPT**، أو من **More options** اختر OpenRouter أو Local. يحتاج Local جهازًا بذاكرة 8 GB وتنزيل 2.6 GB وتجهيزًا من 10 إلى 40 دقيقة.
+5. اضغط **Start Skydive** واسمح بالميكروفون واختر **Share Entire Screen**.
+
+مع ChatGPT وOpenRouter تُرسل الشاشة المشتركة، بما فيها الإشعارات، وصوتك إلى المزوّد. أغلق أي شيء حساس قبل البدء. مع Local يبقى كل شيء على الجهاز.
+
+### اختبار آمن
+
+| الأمر | النتيجة المتوقعة |
+|---|---|
+| Open Calculator and multiply 47 by 29 | 1363 |
+| افتح الآلة الحاسبة واضرب 25 في 40 | 1000 |
+
+لا يذكر المشروع الأصلي دعمًا للأوامر الصوتية العربية، فاعتبر الاختبار الثاني تجربة. للكتابة بالعربية اختر **On-screen keyboard** من Settings ← Keyboard.
+
+## المشاكل الشائعة
+
+- **The job was not started because recent account payments have failed**: راجع Billing & plans في إعدادات GitHub.
+- **خدمة USB لا تعمل**: افتح تطبيق Apple Devices ثم أعد توصيل الكابل.
+- **رمز مثل MD-31 داخل التطبيق**: راجع [Docs/Troubleshooting.md](Docs/Troubleshooting.md).
