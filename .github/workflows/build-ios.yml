@@ -1,0 +1,195 @@
+name: Build iOS
+run-name: Build iOS (${{ inputs.mode }})
+
+# Manual only: macOS minutes in a private repository are billed at a multiple.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Build mode
+        type: choice
+        options: [unsigned, development, adhoc, testflight]
+        default: unsigned
+      extended:
+        description: Also run the extended native checks
+        type: boolean
+        default: false
+      upload:
+        description: testflight only - really upload to App Store Connect
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: build-ios-${{ inputs.mode }}
+  cancel-in-progress: false
+
+env:
+  XCODE: /Applications/Xcode_27.3.app
+  RUST: 1.95.0
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+
+jobs:
+  tests:
+    name: make test
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: sudo xcode-select -s "$XCODE" && xcodebuild -version
+      - run: make test
+
+  extended:
+    name: make extended
+    if: inputs.extended
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+      - run: bash Tools/ci/toolchain.sh
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/sdk.zip
+            build/SDK
+            build/TestFlight/runtime
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: prepare-v1-${{ hashFiles('Tools/prepare*.sh', 'iOS/Vendor/**', 'iOS/Native/**', 'iOS/Mind/coreai-models.patch') }}
+          restore-keys: prepare-v1-
+      - run: FLIGHT_FETCH_LOCKED=1 bash Tools/prepare.sh
+      - run: make extended
+
+  build:
+    name: Archive (${{ inputs.mode }})
+    runs-on: xcode-27
+    timeout-minutes: 90
+    env:
+      MODE: ${{ inputs.mode }}
+      ARCHIVE: build/out/MobileDive.xcarchive
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false}
+
+      - name: Check signing secrets before spending minutes
+        if: inputs.mode != 'unsigned'
+        env: &signing
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          CERTIFICATE: ${{ inputs.mode == 'development' && secrets.IOS_DEV_CERTIFICATE_BASE64 || inputs.mode != 'development' && secrets.IOS_CERTIFICATE_BASE64 || '' }}
+          PROFILE_APP: ${{ inputs.mode == 'adhoc' && secrets.IOS_APP_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_APP_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_APP_PROFILE_BASE64 || '' }}
+          PROFILE_ROUTE: ${{ inputs.mode == 'adhoc' && secrets.IOS_TUNNEL_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_TUNNEL_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_TUNNEL_PROFILE_BASE64 || '' }}
+          PROFILE_CONTROLS: ${{ inputs.mode == 'adhoc' && secrets.IOS_CONTROLS_PROFILE_BASE64 || inputs.mode == 'development' && secrets.IOS_DEV_CONTROLS_PROFILE_BASE64 || inputs.mode == 'testflight' && secrets.IOS_STORE_CONTROLS_PROFILE_BASE64 || '' }}
+        run: bash Tools/ci/signing.sh check
+
+      - name: Toolchain
+        run: bash Tools/ci/toolchain.sh
+
+      - name: Cache prepared dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/sdk.zip
+            build/SDK
+            build/TestFlight/runtime
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: prepare-v1-${{ hashFiles('Tools/prepare*.sh', 'iOS/Vendor/**', 'iOS/Native/**', 'iOS/Mind/coreai-models.patch') }}
+          restore-keys: prepare-v1-
+
+      - name: Cache Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/spm
+          key: spm-v1-${{ hashFiles('iOS/Voice/Package.swift', 'iOS/Mind/Package.swift', 'iOS/Package.resolved', 'iOS/Mind/coreai-models.patch') }}
+          restore-keys: spm-v1-
+
+      - name: Prepare (checks the WebRTC SHA-256 and the locked crates)
+        run: |
+          FLIGHT_FETCH_LOCKED=1 bash Tools/prepare.sh
+          test -d build/TestFlight/src/MobileDive.xcodeproj
+
+      - name: Resolve Swift packages
+        run: bash Tools/ci/archive.sh resolve
+
+      - name: Import signing material into a temporary keychain
+        if: inputs.mode != 'unsigned'
+        env: *signing
+        run: bash Tools/ci/signing.sh import
+
+      - name: Archive
+        run: bash Tools/ci/archive.sh archive
+
+      - name: Validate archive
+        run: |
+          if [[ "$MODE" == unsigned ]]; then
+            echo 'Unsigned: Tests/Flight/archive.py needs a signature, so only the structure is checked.'
+            python3 Tools/ci/verify.py unsigned "$ARCHIVE/Products/Applications/MobileDive.app"
+          else
+            python3 Tests/Flight/archive.py "$ARCHIVE"
+          fi
+
+      - name: Export and verify IPA
+        if: inputs.mode != 'unsigned'
+        run: |
+          bash Tools/ci/archive.sh export
+          ditto -x -k build/out/MobileDive.ipa build/ipa-check
+          python3 Tools/ci/verify.py "$MODE" build/ipa-check/Payload/MobileDive.app
+
+      - name: Package and report
+        run: bash Tools/ci/archive.sh package
+
+      - name: Remove signing material
+        if: always() && inputs.mode != 'unsigned'
+        run: bash Tools/ci/signing.sh clean
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MobileDive-${{ inputs.mode }}
+          path: build/dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Keep the build log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ inputs.mode }}
+          path: |
+            build/out/*.log
+            build/TestFlight/flight-core.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  upload:
+    name: Upload to TestFlight
+    needs: [tests, build]
+    if: inputs.mode == 'testflight' && inputs.upload
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          sudo xcode-select -s "$XCODE"
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n MobileDive-testflight -D dist
+          (cd dist && shasum -a 256 -c SHA256SUMS.txt)
+          umask 077
+          mkdir private_keys
+          printf '%s\n' "$KEY" > "private_keys/AuthKey_$KEY_ID.p8"
+          xcrun altool --upload-app -t ios -f dist/MobileDive.ipa --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+      - name: Remove the key
+        if: always()
+        run: rm -rf ./private_keys
