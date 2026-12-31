@@ -1,0 +1,47 @@
+name: Upload to TestFlight
+run-name: Upload build run ${{ inputs.run }} to TestFlight
+
+# Uploads the IPA of an earlier successful testflight run, without building again.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: ID of a successful "Build iOS (testflight)" run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  upload:
+    runs-on: xcode-27
+    timeout-minutes: 30
+    env:
+      RUN: ${{ inputs.run }}
+    steps:
+      - name: Get the verified IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_PASSWORD: ${{ secrets.ARTIFACT_PASSWORD }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '.conclusion+" "+.head_branch')" == 'success main' ]]
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n MobileDive-testflight -D dist
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -pass env:ARTIFACT_PASSWORD -in dist/MobileDive.ipa.enc -out dist/MobileDive.ipa
+          cd dist && grep ' MobileDive.ipa$' SHA256SUMS.txt | shasum -a 256 -c -
+      - name: Upload
+        env:
+          KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.3.app
+          umask 077
+          mkdir private_keys
+          printf '%s\n' "$KEY" > "private_keys/AuthKey_$KEY_ID.p8"
+          xcrun altool --upload-app -t ios -f dist/MobileDive.ipa --apiKey "$KEY_ID" --apiIssuer "$ISSUER"
+      - name: Remove the key
+        if: always()
+        run: rm -rf ./private_keys
